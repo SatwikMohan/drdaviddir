@@ -321,7 +321,8 @@ class Conversation:
         self.current = rid
         self.speech = TurnSpeechCoordinator(self, rid)
         visual_sequence = self.vision.sequence if message.get("visual_frame_sent") else None
-        self.task = asyncio.create_task(self.turn(data, message.get("mime", ""), visual_sequence))
+        uncertain = message.get("audio_quality") == "uncertain"
+        self.task = asyncio.create_task(self.turn(data, message.get("mime", ""), visual_sequence, uncertain))
 
     def acknowledge(self, message):
         if message.get("request_id") == self.current:
@@ -378,7 +379,7 @@ class Conversation:
         except Exception:
             await self.send("error", message=message)
 
-    async def turn(self, data, mime, visual_sequence=None):
+    async def turn(self, data, mime, visual_sequence=None, uncertain=False):
         token = api.request_id.set(self.current)
         worker = None
         turn_started = time.monotonic()
@@ -390,7 +391,10 @@ class Conversation:
                     question = await api.transcribe(data, mime)
                     log.info("stage request_id=%s name=stt latency_ms=%.1f", self.current, (time.monotonic()-stage_started)*1000)
                     if not question:
-                        await self.send("error", message="I didn't catch any speech. Please try again.")
+                        await self.speak_notice("I didn't catch the question clearly. Could someone ask it again, a little closer to the microphone?")
+                        return
+                    if uncertain:
+                        await self.speak_notice("I'm sorry, I didn't catch the question clearly. Could someone ask it again, a little closer to the microphone?")
                         return
                     routed_at = time.monotonic()
                     decision = route(question, self.history)

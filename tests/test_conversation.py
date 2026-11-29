@@ -45,6 +45,39 @@ def test_missing_index_evidence_still_uses_model():
 
     asyncio.run(run())
 
+
+def test_noisy_question_gets_spoken_repeat_request_without_answer():
+    async def run():
+        socket=Socket();session=Conversation(socket,asyncio.Semaphore(1));socket.session=session
+        noisy=dict(message(),audio_quality="uncertain")
+        with patch("services.conversation.api.transcribe",AsyncMock(return_value="Wrong topic")), \
+             patch("services.conversation.api.generate",side_effect=generated) as generation, \
+             patch("services.conversation.api.synthesize",AsyncMock(return_value=b"RIFF")) as synthesize:
+            await session.start(noisy)
+            await session.task
+            generation.assert_not_called()
+            synthesize.assert_awaited_once()
+            assert "ask it again" in synthesize.await_args.args[0]
+            assert not any(e["type"] in {"transcript", "assistant_text"} for e in socket.events)
+            assert session.history==[]
+            assert socket.events[-1]["type"]=="done"
+    asyncio.run(run())
+
+
+def test_clear_question_keeps_internal_chat_history_without_transcript_events():
+    async def run():
+        socket=Socket();session=Conversation(socket,asyncio.Semaphore(1));socket.session=session
+        with patch("services.conversation.api.transcribe",AsyncMock(return_value="What is coal?")), \
+             patch("services.conversation.api.generate",side_effect=generated), \
+             patch("services.conversation.api.synthesize",AsyncMock(return_value=b"RIFF")):
+            await session.start(message())
+            await session.task
+            assert len(session.history)==2
+            assert session.history[0]["content"]=="What is coal?"
+            assert "bucket wheel excavator" in session.history[1]["content"]
+            assert not any(e["type"] in {"transcript", "assistant_text"} for e in socket.events)
+    asyncio.run(run())
+
 def test_interrupt_cancels_inflight_and_fences_old_turn():
     async def run():
         socket=Socket();session=Conversation(socket,asyncio.Semaphore(1));socket.session=session

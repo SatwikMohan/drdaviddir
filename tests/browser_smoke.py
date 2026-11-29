@@ -35,7 +35,7 @@ with sync_playwright() as p:
     """.replace("ENCODED",json.dumps(encoded)))
     page.goto("http://127.0.0.1:8000",wait_until="networkidle")
     page.wait_for_selector("#modelStatus.loaded",state="attached",timeout=30000)
-    assert page.locator("button").count()==1
+    assert page.locator("#microphone").count()==1
     assert page.locator("input,textarea").count()==0
     assert page.title()=="Dr. David Panman"
     page.screenshot(path=str(ARTIFACTS/"desktop.png"))

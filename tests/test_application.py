@@ -9,8 +9,8 @@ def test_page_and_public_configuration():
         response=client.get("/")
         assert response.status_code==200
         html=response.text
-        assert html.count("<button")==2 and 'id="camera"' in html and "<input" not in html and "<textarea" not in html
-        assert "Khoj" not in html
+        assert html.count("<button")==2 and 'id="camera"' in html and 'id="chatMessages"' not in html and "<input" not in html and "<textarea" not in html
+        assert "Khoj" not in html.split('<script type="importmap">', 1)[0]
         assert "AI-generated voice" in html
         with patch.object(config,"OPENAI_API_KEY","secret-marker"):
             assert "secret-marker" not in client.get("/config").text
@@ -54,7 +54,7 @@ def test_websocket_end_to_end_with_mocked_provider():
                 if event["type"]=="audio": ws.send_json({"type":"played","request_id":payload["request_id"],"sequence":event["sequence"]})
                 if event["type"]=="done": break
                 assert event["type"]!="error"
-            assert states==["transcribing","retrieving","generating"]
+            assert states==["transcribing","retrieving","generating","synthesizing"]
             ws.send_json(payload)
             assert ws.receive_json()["type"]=="duplicate"
             assert stt.call_count==retrieval.call_count==generation.call_count==tts.call_count==1

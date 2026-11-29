@@ -169,7 +169,9 @@ try {
   const width=Math.max(1,host.clientWidth),height=Math.max(1,host.clientHeight);
   renderer.setSize(width,height,false);camera.aspect=width/height;
   const tangent=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
-  const distance=Math.max(halfHeight/tangent,halfWidth/(tangent*camera.aspect))*1.08+halfDepth;
+  // Hold a head-to-upper-chest framing even on narrow screens; shoulders may crop.
+  const distance=Math.max(halfHeight/tangent,
+   Math.min(halfWidth/(tangent*camera.aspect),halfHeight/tangent*1.12))*1.05+halfDepth;
   camera.position.set(center.x,center.y,center.z+distance);
   camera.lookAt(center);camera.updateProjectionMatrix();
  }
@@ -255,7 +257,7 @@ try {
   if(root){
    const thought=state==="processing"?Math.sin(Math.min(stateAge/1.2,1)*Math.PI/2):0;
    const nod=state==="listening"&&stateAge<.7?Math.sin(Math.PI*stateAge/.7)*.028:0;
-   const turn=thought*.018*Math.sin(time*.43);
+   const turn=thought*.018*Math.sin(time*.43)+(state==="speaking"?.022*Math.sin(time*.48):0);
    const targetX=nod+thought*.014+(state==="speaking"?.006*Math.sin(time*1.7):0);
    const settle=1-Math.exp(-Math.min(delta,.1)*5);
    root.rotation.y+=(turn-root.rotation.y)*settle;
@@ -268,7 +270,11 @@ try {
   const blink=blinkPhase<.16?Math.sin(Math.PI*blinkPhase/.16):0;
   setFace("eyeBlinkLeft",blink);setFace("eyeBlinkRight",blink*.97);
   const glance=state==="processing"&&stateAge>.6?Math.max(0,Math.sin(time*1.2))*.11:0;
-  easeFace("eyeLookInLeft",glance,delta);easeFace("eyeLookOutRight",glance,delta);
+  const audienceGaze=state==="speaking"?.075*Math.sin(time*.48):0;
+  easeFace("eyeLookInLeft",glance+Math.max(0,audienceGaze),delta);
+  easeFace("eyeLookOutRight",glance+Math.max(0,audienceGaze),delta);
+  easeFace("eyeLookOutLeft",Math.max(0,-audienceGaze),delta);
+  easeFace("eyeLookInRight",Math.max(0,-audienceGaze),delta);
   easeFace("eyeLookDownLeft",state==="processing"?glance*.35:0,delta);
   easeFace("eyeLookDownRight",state==="processing"?glance*.35:0,delta);
   const smile=state==="speaking"?0:state==="listening"?.075:state==="idle"?.04:.025;

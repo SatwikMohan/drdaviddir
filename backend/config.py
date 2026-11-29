@@ -58,7 +58,8 @@ OPENAI_TTS_INSTRUCTIONS = os.environ.get(
         "and exaggerated theatrical British pronunciation. "
 
         "Imagine an established British college director speaking "
-        "directly to a student in his office."
+        "directly to a small group of students in the room. Address the whole group "
+        "with clear, engaging phrasing and natural pauses, without sounding like a lecture."
     )
 )
 
@@ -105,9 +106,9 @@ AVATAR_MODEL_PATH = os.environ.get("AVATAR_MODEL_PATH", "assets/David_Penman_Web
 AVATAR_MODEL_FILE = AVATAR_MODEL_PATH
 AVATAR_A_POSE = True
 AVATAR_ARM_LOWERING_DEGREES = 45
-AVATAR_HEAD_FRACTION = 0.14
-AVATAR_HEIGHT_FRACTION = 0.14
-AVATAR_WIDTH_FRACTION = 0.13
+AVATAR_HEAD_FRACTION = 0.11
+AVATAR_HEIGHT_FRACTION = 0.105
+AVATAR_WIDTH_FRACTION = 0.10
 DIAGNOSTICS_ENABLED = True
 # No prices are assumed. Usage logs carry actual reported metadata only.
 API_PRICING = {}
