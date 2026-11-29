@@ -333,15 +333,17 @@ class Conversation:
     async def audio_worker(self, queue):
         speech = self.speech or TurnSpeechCoordinator(self, self.current)
         pending = deque()
+        synthesis = deque()
         failed = False
         first_answer = True
-        while True:
-            text = await queue.get()
-            if text is None:
-                break
+        first_tts_request = True
+        async def deliver():
+            nonlocal failed, first_answer
+            text, task = synthesis.popleft()
             if failed:
+                task.cancel()
                 self.recovery.append(text)
-                continue
+                return
             try:
                 speech.mark_answer_started()
                 if first_answer:
@@ -350,9 +352,7 @@ class Conversation:
                 if len(pending) >= config.AUDIO_QUEUE_LIMIT:
                     old = pending.popleft()
                     await asyncio.wait_for(old.wait(), config.AUDIO_ACK_TIMEOUT_SECONDS)
-                started = time.monotonic()
-                data = await api.synthesize(text)
-                log.info("stage request_id=%s name=tts_chunk sequence=%s latency_ms=%.1f", self.current, speech.sequence, (time.monotonic()-started)*1000)
+                data = await task
                 event = await speech.emit(data)
                 if event:
                     pending.append(event)
@@ -362,10 +362,58 @@ class Conversation:
                 failed = True
                 self.recovery.append(text)
                 log.warning("Speech failed request_id=%s category=%s", self.current, type(exc).__name__)
-        for event in pending:
-            await asyncio.wait_for(event.wait(), config.AUDIO_ACK_TIMEOUT_SECONDS)
-        self.acks.clear()
-        return failed
+        try:
+            ended = False
+            while True:
+                if ended:
+                    break
+                if synthesis and (len(synthesis) >= min(2, config.AUDIO_QUEUE_LIMIT) or synthesis[0][1].done()):
+                    await deliver()
+                    continue
+                next_text = asyncio.create_task(queue.get())
+                try:
+                    if synthesis:
+                        ready, _ = await asyncio.wait((next_text, synthesis[0][1]), return_when=asyncio.FIRST_COMPLETED)
+                        if next_text not in ready:
+                            await deliver()
+                            continue
+                    text = await next_text
+                finally:
+                    if not next_text.done():
+                        next_text.cancel()
+                        await asyncio.gather(next_text, return_exceptions=True)
+                if text is None:
+                    ended = True
+                    continue
+                if failed:
+                    self.recovery.append(text)
+                    continue
+                if len(pending) + len(synthesis) >= config.AUDIO_QUEUE_LIMIT:
+                    oldest = pending.popleft()
+                    await asyncio.wait_for(oldest.wait(), config.AUDIO_ACK_TIMEOUT_SECONDS)
+                if first_tts_request:
+                    log.info("stage request_id=%s name=first_tts_request elapsed_ms=%.1f", speech.request_id,
+                             (time.perf_counter() - getattr(self, "turn_started_at", time.perf_counter())) * 1000)
+                    first_tts_request = False
+                async def synthesize_segment(value):
+                    started = time.perf_counter()
+                    data = await api.synthesize(value)
+                    log.info("stage request_id=%s name=tts_chunk latency_ms=%.1f", speech.request_id, (time.perf_counter()-started)*1000)
+                    return data
+                synthesis.append((text, asyncio.create_task(synthesize_segment(text))))
+                if len(synthesis) >= 2:
+                    await deliver()
+            while synthesis:
+                await deliver()
+            for event in pending:
+                await asyncio.wait_for(event.wait(), config.AUDIO_ACK_TIMEOUT_SECONDS)
+            return failed
+        finally:
+            for _, task in synthesis:
+                task.cancel()
+            if synthesis:
+                await asyncio.gather(*(task for _, task in synthesis), return_exceptions=True)
+            self.acks.clear()
 
     async def speak_notice(self, message):
         if self.speech:
@@ -382,7 +430,8 @@ class Conversation:
     async def turn(self, data, mime, visual_sequence=None, uncertain=False):
         token = api.request_id.set(self.current)
         worker = None
-        turn_started = time.monotonic()
+        turn_started = time.perf_counter()
+        self.turn_started_at = turn_started
         try:
             async with asyncio.timeout(config.TURN_TIMEOUT_SECONDS):
                 async with self.capacity:
@@ -475,17 +524,30 @@ class Conversation:
                     splitter = IncrementalSpeechSegments()
                     generation_started = time.monotonic()
                     first_token = False
+                    first_sentence = False
                     async for delta in api.generate(messages, instructions):
                         if not first_token:
                             log.info("stage request_id=%s name=llm_first_token latency_ms=%.1f", self.current, (time.monotonic()-generation_started)*1000)
                             first_token = True
                         answer += delta
                         for sentence in splitter.push(delta):
+                            if not first_sentence:
+                                log.info("stage request_id=%s name=first_speech_segment elapsed_ms=%.1f", self.current,
+                                         (time.perf_counter()-turn_started)*1000)
+                                first_sentence = True
                             await queue.put(sentence)
                         for sentence in splitter.flush_due():
+                            if not first_sentence:
+                                log.info("stage request_id=%s name=first_speech_segment elapsed_ms=%.1f", self.current,
+                                         (time.perf_counter()-turn_started)*1000)
+                                first_sentence = True
                             await queue.put(sentence)
                     log.info("stage request_id=%s name=llm_total latency_ms=%.1f", self.current, (time.monotonic()-generation_started)*1000)
                     for sentence in splitter.finish():
+                        if not first_sentence:
+                            log.info("stage request_id=%s name=first_speech_segment elapsed_ms=%.1f", self.current,
+                                     (time.perf_counter()-turn_started)*1000)
+                            first_sentence = True
                         await queue.put(sentence)
                     # Preserve full text even if speech fails; never regenerate to recover speech.
                     self.history.extend([{"role":"user", "content":question}, {"role":"assistant", "content":answer}])
@@ -504,7 +566,7 @@ class Conversation:
                         await self.send("error", recoverable=True, message="Speech was interrupted. Tap the microphone to retry the remaining speech.")
                     else:
                         await self.send("done")
-                    log.info("stage request_id=%s name=turn_total latency_ms=%.1f", self.current, (time.monotonic()-turn_started)*1000)
+                    log.info("stage request_id=%s name=turn_total latency_ms=%.1f", self.current, (time.perf_counter()-turn_started)*1000)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

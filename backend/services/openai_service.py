@@ -108,6 +108,7 @@ DELIVERY_HINTS = {
 
 async def synthesize(text, delivery=None):
     with usage("speech", config.OPENAI_TTS_MODEL) as record:
+        started = time.perf_counter()
         # One request per complete group; binary chunks are assembled into one playable WAV.
         voice = ({"id": config.OPENAI_TTS_CUSTOM_VOICE_ID}
                  if config.OPENAI_TTS_CUSTOM_VOICE_ID else config.OPENAI_TTS_VOICE)
@@ -119,6 +120,10 @@ async def synthesize(text, delivery=None):
             instructions=instructions, speed=config.OPENAI_TTS_SPEED, response_format="wav") as response:
             chunks = []
             async for chunk in response.iter_bytes():
+                if not chunks:
+                    logging.getLogger("panman.turn").info(
+                        "stage request_id=%s name=first_tts_audio_chunk latency_ms=%.1f",
+                        request_id.get(), (time.perf_counter() - started) * 1000)
                 chunks.append(chunk)
             data = b"".join(chunks)
             record["audio_output_bytes"] = len(data)
