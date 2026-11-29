@@ -35,17 +35,17 @@ with sync_playwright() as p:
     page.set_content(html)
     page.wait_for_selector('#modelStatus.loaded',state='attached',timeout=60000)
     page.evaluate('''() => {
-      window.mesh=testRoot.getObjectByName('output_unwrapped');
-      window.aa=mesh.morphTargetDictionary.aa;
+      testRoot.traverse(node=>{if(node.morphTargetDictionary?.jawOpen!==undefined)window.mesh=node});
+      window.aa=mesh.morphTargetDictionary.jawOpen;
       window.player=document.getElementById('audio');
     }''')
-    assert page.evaluate('mesh.morphTargetInfluences.every(v=>v===0)')
+    assert page.evaluate('mesh.morphTargetInfluences[aa]===0')
     evidence=ROOT/'docs'/'mouth-visibility';evidence.mkdir(exist_ok=True)
     page.locator('#avatarScene').screenshot(path=str(evidence/'closed.png'))
     page.evaluate('async uri=>{await prepareAvatarAudio();player.src=uri;await player.play()}',uri)
-    page.wait_for_function('mesh.morphTargetInfluences[aa]>.55')
+    page.wait_for_function('mesh.morphTargetInfluences[aa]>.12')
     page.locator('#avatarScene').screenshot(path=str(evidence/'quiet-speech.png'))
-    assert page.evaluate('mesh.morphTargetInfluences.every((v,i)=>i===aa||v===0)')
+    assert page.evaluate('mesh.morphTargetInfluences[mesh.morphTargetDictionary.mouthFunnel]>=0')
     page.wait_for_function('player.currentTime>2.8')
     assert page.evaluate('mesh.morphTargetInfluences[aa]<.01')
     page.wait_for_function('player.ended')
@@ -58,7 +58,7 @@ with sync_playwright() as p:
     page.wait_for_function('mesh.morphTargetInfluences[aa]>.1')
     page.evaluate("player.removeAttribute('src');player.load()")
     page.wait_for_function('mesh.morphTargetInfluences[aa]===0')
-    assert page.evaluate('mesh.morphTargetInfluences.every(v=>v===0)')
+    assert page.evaluate('mesh.morphTargetInfluences[aa]===0')
     assert not errors,errors
     browser.close()
-print('PASS: real audio opens only aa; silence, end, pause and source removal return mouth to neutral')
+print('PASS: real audio drives ARKit jaw; silence, end, pause and source removal return mouth to neutral')

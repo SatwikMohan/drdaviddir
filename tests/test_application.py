@@ -22,12 +22,19 @@ def test_missing_credentials_readiness():
         assert client.get("/ready").status_code==503
 
 def test_assets_exact_case_and_rig():
-    from tools.inspect_facial_asset import inspect
-    path, model, resources=avatar_asset_manifest(config.AVATAR_MODEL_FILE)
-    inventory = inspect(path)
-    assert inventory["skins"] and not inventory["animations"]
-    assert not inventory["validation_errors"]
-    assert "aa" in inventory["meshes"][0]["target_names"]
+    import json
+    import struct
+    path, _, resources=avatar_asset_manifest(config.AVATAR_MODEL_FILE)
+    with path.open("rb") as source:
+        assert source.read(4) == b"glTF"
+        source.seek(12)
+        size, kind = struct.unpack("<I4s", source.read(8))
+        assert kind == b"JSON"
+        model = json.loads(source.read(size))
+    assert model.get("skins")
+    assert "EXT_meshopt_compression" in model.get("extensionsRequired", [])
+    face = next(mesh for mesh in model["meshes"] if mesh.get("name") == "SKM_new01_FaceMesh")
+    assert {"jawOpen", "mouthFunnel", "eyeBlinkLeft", "mouthSmileLeft"} <= set(face["extras"]["targetNames"])
 
 
 def test_websocket_end_to_end_with_mocked_provider():

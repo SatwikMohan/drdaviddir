@@ -17,6 +17,7 @@ import config
 
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+MODULES = ASSETS / "New folder (3)"
 LOG = logging.getLogger(__name__)
 
 
@@ -44,13 +45,13 @@ def resolve_avatar_model(configured_path: str) -> Path:
         requested = Path(__file__).resolve().parent / requested
     if requested.suffix.lower() in {".glb", ".gltf"} and requested.is_file():
         return requested
-    for candidate in (ASSETS / "dr-david-original.glb", ASSETS / "scene.gltf"):
+    for candidate in (ASSETS / "David_Penman_Web.glb", ASSETS / "dr-david-original.glb", ASSETS / "scene.gltf"):
         if candidate.is_file():
             LOG.warning("Configured avatar model %s is unavailable or unsupported; using %s", requested, candidate)
             return candidate
     raise FileNotFoundError(
         f"No usable avatar model. Configured path: {requested}. "
-        "Place assets/dr-david-original.glb or assets/scene.gltf under frontend, "
+        "Place assets/David_Penman_Web.glb under frontend, "
         "or set AVATAR_MODEL_PATH to an existing .glb/.gltf file."
     )
 
@@ -108,15 +109,16 @@ def import_map() -> str:
     def javascript_uri(source: str) -> str:
         return "data:text/javascript;base64," + base64.b64encode(source.encode()).decode("ascii")
 
-    loader = (ASSETS / "GLTFLoader.js").read_text(encoding="utf-8").replace(
+    loader = (MODULES / "GLTFLoader.js").read_text(encoding="utf-8").replace(
         "'../utils/BufferGeometryUtils.js'", "'three/BufferGeometryUtils.js'"
     )
     return json.dumps({"imports": {
-        "three": javascript_uri((ASSETS / "three.module.js").read_text(encoding="utf-8")),
-        "avatar/pose": javascript_uri((ASSETS / "avatar_pose.js").read_text(encoding="utf-8")),
+        "three": javascript_uri((MODULES / "three.module.js").read_text(encoding="utf-8")),
+        "avatar/pose": javascript_uri((MODULES / "avatar_pose.js").read_text(encoding="utf-8")),
+        "avatar/meshopt": javascript_uri((MODULES / "meshopt_decoder.mjs").read_text(encoding="utf-8")),
         "three/GLTFLoader.js": javascript_uri(loader),
         "three/BufferGeometryUtils.js": javascript_uri(
-            (ASSETS / "BufferGeometryUtils.js").read_text(encoding="utf-8")
+            (MODULES / "BufferGeometryUtils.js").read_text(encoding="utf-8")
         ),
     }})
 
@@ -135,6 +137,7 @@ def render_script() -> tuple[str, str]:
 <script type="module">
 import * as THREE from "three";
 import {GLTFLoader} from "three/GLTFLoader.js";
+import {MeshoptDecoder} from "avatar/meshopt";
 import {applyAPose, disableInvalidMorphTargets} from "avatar/pose";
 const host=document.getElementById("avatarScene"),notice=document.getElementById("modelStatus");
 const stage=document.getElementById("visual"),audio=document.getElementById("audio");
@@ -158,9 +161,10 @@ try {
  const key=new THREE.DirectionalLight(0xffffff,2.8);key.position.set(2,3,4);scene.add(key);
  const rim=new THREE.DirectionalLight(0x65ffae,1.2);rim.position.set(-3,1,-3);scene.add(rim);
  let root=null,baseY=0,playbackActive=false;
- const mouthTargets=[];
+ const facialTargets=[];
  let loadedAt=0,lastProbe=0,renderConfirmed=false,renderFailureLogged=false;
- let center=new THREE.Vector3(),halfWidth=1,halfHeight=1,halfDepth=.3,context=null,analyser=null,samples=null,mouth=0,speechPeak=.025;
+ let center=new THREE.Vector3(),halfWidth=1,halfHeight=1,halfDepth=.3,context=null,analyser=null,samples=null,spectrum=null,mouth=0,speechPeak=.025;
+ let previousSpectrum=null,articulation=0,roundness=0,width=0,closure=0;
  function resize(){
   const width=Math.max(1,host.clientWidth),height=Math.max(1,host.clientHeight);
   renderer.setSize(width,height,false);camera.aspect=width/height;
@@ -170,8 +174,28 @@ try {
   camera.lookAt(center);camera.updateProjectionMatrix();
  }
  new ResizeObserver(resize).observe(host);
- new GLTFLoader().load(modelUri,gltf=>{
+ function lightenSkin(root){
+  const skinMaterials=new Set(["Penman_Head_BC_UV_Original_Lip_Layout_2048_Mat","MI_PenmanV13_Body_CoveredFeet"]);
+  const tinted=new Map();
+  root.traverse(node=>{
+   if(!node.isMesh)return;
+   const materials=Array.isArray(node.material)?node.material:[node.material];
+   const updated=materials.map(material=>{
+    if(!material||!skinMaterials.has(material.name)||!material.map?.image)return material;
+    if(tinted.has(material))return tinted.get(material);
+    const image=material.map.image,canvas=document.createElement("canvas");
+    canvas.width=image.width;canvas.height=image.height;
+    const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);
+    ctx.fillStyle="rgba(255,230,218,0.24)";ctx.fillRect(0,0,canvas.width,canvas.height);
+    const copy=material.clone(),map=material.map.clone();map.image=canvas;map.needsUpdate=true;
+    copy.map=map;tinted.set(material,copy);return copy;
+   });
+   node.material=Array.isArray(node.material)?updated:updated[0];
+  });
+ }
+ new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(modelUri,gltf=>{
   root=gltf.scene;
+  lightenSkin(root);
   disableInvalidMorphTargets(root);
   if(__APOSE__){
    const pose=applyAPose(root,__ARMANGLE__);
@@ -182,8 +206,8 @@ try {
   root.traverse(node=>{
    if(!node.isMesh||!node.morphTargetInfluences)return;
    node.morphTargetInfluences.fill(0);
-   const index=node.morphTargetDictionary?.aa;
-   if(index!==undefined)mouthTargets.push({node,index});
+   const dictionary=node.morphTargetDictionary||{};
+   if(Object.keys(dictionary).some(name=>name==="jawOpen"||name==="aa"))facialTargets.push({node,dictionary});
   });
   const box=new THREE.Box3().setFromObject(root);
   if(box.isEmpty()){notice.textContent="3D avatar has no visible geometry";console.error("Avatar model has no visible geometry");return}
@@ -200,16 +224,17 @@ try {
  async function prepareAudioGraph(){
   try{
    if(!context){context=new AudioContext();analyser=context.createAnalyser();analyser.fftSize=1024;
-    samples=new Float32Array(analyser.fftSize);
+    samples=new Float32Array(analyser.fftSize);spectrum=new Uint8Array(analyser.frequencyBinCount);
+    previousSpectrum=new Uint8Array(analyser.frequencyBinCount);
     const source=context.createMediaElementSource(audio);
     source.connect(analyser);analyser.connect(context.destination)}
    if(context.state==="suspended")await context.resume();
   }catch(error){console.warn("Audio analysis unavailable; mouth stays neutral",error)}
  }
- function resetMouth(){
-  mouth=0;
-  for(const {node,index} of mouthTargets)node.morphTargetInfluences[index]=0;
- }
+ const speechNames=["aa","jawOpen","mouthFunnel","mouthPucker","mouthStretchLeft","mouthStretchRight","mouthClose","mouthLowerDownLeft","mouthLowerDownRight","mouthUpperUpLeft","mouthUpperUpRight"];
+ function setFace(name,value){for(const {node,dictionary} of facialTargets){const index=dictionary[name];if(index!==undefined)node.morphTargetInfluences[index]=Math.max(0,Math.min(1,value))}}
+ function resetMouth(){mouth=0;articulation=0;roundness=0;width=0;closure=0;
+  previousSpectrum?.fill(0);for(const name of speechNames)setFace(name,0)}
  function stopMouth(){playbackActive=false;speechPeak=.025;resetMouth()}
  audio.addEventListener("playing",()=>{playbackActive=true});
  for(const event of ["pause","ended","emptied","error","waiting","seeking","loadstart"])
@@ -227,7 +252,13 @@ try {
    root.rotation.z=state==="speaking"&&stage.dataset.delivery==="warm"?-.006:0;
    root.position.y=baseY+Math.sin(time*(state==="listening"?1.8:1.1))*.013;
   }
-  let energy=0;
+  // Subtle independent facial motion; blinking and expressions continue between speech segments.
+  const blinkPhase=time%4.7,blink=blinkPhase<.13?Math.sin(Math.PI*blinkPhase/.13):0;
+  setFace("eyeBlinkLeft",blink);setFace("eyeBlinkRight",blink);
+  const smile=state==="speaking"?0:state==="listening"?.08:.035;
+  setFace("mouthSmileLeft",smile);setFace("mouthSmileRight",smile);
+  setFace("browInnerUp",state==="listening"?.13:state==="processing"?.08:.025);
+  let energy=0,rounded=0,wide=0,consonant=0;
   const speaking=playbackActive&&!audio.paused&&!audio.ended&&!audio.seeking&&
    audio.readyState>=3&&!document.hidden&&analyser&&context?.state==="running";
   if(speaking){
@@ -237,13 +268,41 @@ try {
    // Normalize quiet TTS against its recent peak instead of discarding it at .025 RMS.
    // A fixed floor prevents silence/background hiss from becoming a full mouth opening.
    speechPeak=Math.max(.025,rms,speechPeak*Math.exp(-Math.min(delta,.1)*.7));
-   energy=rms<=.003?0:Math.sqrt(Math.min(1,(rms-.003)/(speechPeak-.003)));
+   energy=rms<=.0025?0:Math.min(1,(rms-.0025)/(speechPeak-.0025));
+   analyser.getByteFrequencyData(spectrum);
+   // Speech bands and spectral change distinguish open vowels from narrow vowels
+   // and consonant onsets. These are acoustic estimates, not phoneme alignment.
+   let bass=0,mid=0,treble=0,flux=0;
+   for(let i=2;i<7;i++)bass+=spectrum[i];
+   for(let i=7;i<30;i++)mid+=spectrum[i];
+   for(let i=30;i<110;i++)treble+=spectrum[i];
+   for(let i=3;i<90;i++)flux+=Math.max(0,spectrum[i]-previousSpectrum[i]);
+   previousSpectrum.set(spectrum);
+   bass/=5;mid/=23;treble/=80;
+   const total=bass+mid+treble+1;
+   rounded=Math.min(1,Math.max(0,(bass/total-.28)*2.5));
+   wide=Math.min(1,Math.max(0,(mid/total-.28)*2.2));
+   consonant=Math.min(1,(treble/total)*1.8+flux/650);
   }
   // Audio-reactive opening only: this does not infer phonemes.
   if(!speaking)resetMouth();
   else {
-   mouth+=(energy-mouth)*(1-Math.exp(-Math.min(delta,.1)*(energy>mouth?20:12)));
-   for(const {node,index} of mouthTargets)node.morphTargetInfluences[index]=mouth;
+   const follow=(current,target,speed)=>current+(target-current)*(1-Math.exp(-Math.min(delta,.1)*speed));
+   articulation=follow(articulation,energy,energy>articulation?25:20);
+   roundness=follow(roundness,rounded,16);width=follow(width,wide,17);
+   // Briefly bring the lips together at weak, noisy transitions instead of
+   // keeping the jaw open for the entire sentence.
+   closure=follow(closure,energy<.22&&consonant>.28?consonant*.65:0,25);
+   mouth=follow(mouth,articulation*(1-.48*consonant)*(1-.75*closure),22);
+   const open=mouth*.48;
+   setFace("aa",open);setFace("jawOpen",open);
+   setFace("mouthFunnel",articulation*roundness*.4);
+   setFace("mouthPucker",articulation*roundness*.25);
+   setFace("mouthStretchLeft",articulation*width*.15);
+   setFace("mouthStretchRight",articulation*width*.15);
+   setFace("mouthLowerDownLeft",open*.12);setFace("mouthLowerDownRight",open*.12);
+   setFace("mouthUpperUpLeft",open*.08);setFace("mouthUpperUpRight",open*.08);
+   setFace("mouthClose",closure*.45);
   }
   renderer.render(scene,camera);
   if(root&&!renderConfirmed&&now-lastProbe>250){

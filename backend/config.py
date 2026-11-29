@@ -100,7 +100,7 @@ PROGRESS_UPDATES_ENABLED = os.environ.get("PROGRESS_UPDATES_ENABLED", "1").lower
 ACKNOWLEDGEMENT_DELAY_MS = int(os.environ.get("ACKNOWLEDGEMENT_DELAY_MS", "900"))
 PROGRESS_UPDATE_DELAY_MS = int(os.environ.get("PROGRESS_UPDATE_DELAY_MS", "8000"))
 PHRASE_REPETITION_WINDOW = int(os.environ.get("PHRASE_REPETITION_WINDOW", "5"))
-AVATAR_MODEL_PATH = os.environ.get("AVATAR_MODEL_PATH", "assets/scene.gltf")
+AVATAR_MODEL_PATH = os.environ.get("AVATAR_MODEL_PATH", "assets/David_Penman_Web.glb")
 # Legacy alias for scripts that import the former setting.
 AVATAR_MODEL_FILE = AVATAR_MODEL_PATH
 AVATAR_A_POSE = True
