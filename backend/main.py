@@ -39,6 +39,9 @@ app.mount("/static", StaticFiles(directory=FRONTEND / "voice"), name="static")
 def page():
     modules, renderer = render_script()
     html = (FRONTEND / "voice" / "index.html").read_text(encoding="utf-8")
+    # A restarted server serves the matching browser controller even with a cached older script.
+    interaction_version = (FRONTEND / "voice" / "interaction.js").stat().st_mtime_ns
+    html = html.replace('/static/interaction.js"', f'/static/interaction.js?v={interaction_version}"')
     return html.replace("__IMPORTMAP__", modules).replace("__RENDERER__", renderer)
 
 @app.get("/", response_class=HTMLResponse)
@@ -98,6 +101,8 @@ async def voice(socket: WebSocket):
             kind = message.get("type")
             if kind == "utterance":
                 await session.start(message)
+            elif kind == "ambient_utterance":
+                session.submit_ambient(message)
             elif kind == "camera_start":
                 session.start_camera()
             elif kind == "camera_frame":
@@ -107,6 +112,17 @@ async def voice(socket: WebSocket):
             elif kind == "camera_stop":
                 await session.cancel_proactive()
                 await session.vision.stop()
+            elif kind == "autonomy_permission":
+                session.agent_state.autonomous_speech_allowed = message.get("enabled") is True
+                if not session.agent_state.autonomous_speech_allowed:
+                    await session.cancel_proactive()
+            elif kind == "audio_awareness":
+                if message.get("enabled") is True:
+                    await session.update_audio_context(message.get("speech_activity") is True)
+                else:
+                    session.audio_context = None
+                    await session.cancel_proactive()
+                    await session.send("proactive_cancel")
             elif kind == "client_state":
                 await session.set_client_state(message.get("state"))
             elif kind == "cancel":
@@ -117,6 +133,9 @@ async def voice(socket: WebSocket):
                 elapsed = message.get("latency_ms")
                 if isinstance(elapsed, (int, float)) and 0 <= elapsed <= config.TURN_TIMEOUT_SECONDS * 1000:
                     logging.getLogger("panman.turn").info("stage request_id=%s name=submit_to_first_audible latency_ms=%.1f", session.current, elapsed)
+                playback = message.get("packet_to_playback_ms")
+                if isinstance(playback, (int, float)) and 0 <= playback <= config.TURN_TIMEOUT_SECONDS * 1000:
+                    logging.getLogger("panman.turn").info("stage request_id=%s name=packet_to_playback latency_ms=%.1f", session.current, playback)
             elif kind == "recover" and message.get("request_id") == session.current:
                 await session.recover()
     except (WebSocketDisconnect, TimeoutError):
@@ -126,6 +145,7 @@ async def voice(socket: WebSocket):
     finally:
         await session.vision.stop()
         await session.cancel()
+        await session.close()
         app.state.sessions -= 1
 
 if __name__ == "__main__":

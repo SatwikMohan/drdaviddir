@@ -118,6 +118,7 @@ PERSONA_DISCLOSURE = "You are speaking with an AI portrayal of Dr David Penman."
 PERSONA_FIRST_PERSON = True
 PERSONA_BRITISH_ENGLISH = True
 MEMORY_DB_FILE = os.environ.get("PANMAN_MEMORY_DB_FILE", str(DATA_ROOT / "conversation_memory.sqlite3"))
+CONVERSATION_LOG_DB_FILE = os.environ.get("PANMAN_CONVERSATION_LOG_DB_FILE", str(DATA_ROOT / "conversation_log.sqlite3"))
 MEMORY_RETRIEVAL_LIMIT = 5
 RESPONSE_STREAMING = True
 # Indexing and retrieval. Changing embedding models requires running ingestion.
@@ -153,6 +154,8 @@ VISION_CHANGE_THRESHOLD = float(os.environ.get("VISION_CHANGE_THRESHOLD", "0.075
 VISION_COOLDOWN_SECONDS = float(os.environ.get("VISION_COOLDOWN_SECONDS", "12"))
 VISION_PERIODIC_SECONDS = float(os.environ.get("VISION_PERIODIC_SECONDS", "25"))
 VISION_PROACTIVE_ENABLED = os.environ.get("VISION_PROACTIVE_ENABLED", "1").lower() not in {"0", "false", "no"}
+AUTONOMY_MIN_SOCIAL_CONFIDENCE = float(os.environ.get("AUTONOMY_MIN_SOCIAL_CONFIDENCE", "0.8"))
+AUTONOMY_MAX_INTERRUPTION_RISK = float(os.environ.get("AUTONOMY_MAX_INTERRUPTION_RISK", "0.2"))
 VISION_PROACTIVE_CHANGE_THRESHOLD = float(os.environ.get("VISION_PROACTIVE_CHANGE_THRESHOLD", "0.18"))
 VISION_PROACTIVE_COOLDOWN_SECONDS = float(os.environ.get("VISION_PROACTIVE_COOLDOWN_SECONDS", "90"))
 VISION_PROACTIVE_MIN_CONFIDENCE = float(os.environ.get("VISION_PROACTIVE_MIN_CONFIDENCE", "0.65"))
@@ -189,6 +192,8 @@ def validate_config():
         raise ValueError("Invalid proactive vision limits")
     if VISION_PROACTIVE_IDLE_SECONDS < 10 or VISION_PROACTIVE_CHANGE_IDLE_SECONDS < 0:
         raise ValueError("Invalid proactive idle limits")
+    if not 0 <= AUTONOMY_MIN_SOCIAL_CONFIDENCE <= 1 or not 0 <= AUTONOMY_MAX_INTERRUPTION_RISK <= 1:
+        raise ValueError("Invalid autonomy thresholds")
 
 
 def configure_runtime_environment(**kwargs):

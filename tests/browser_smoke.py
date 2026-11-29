@@ -4,12 +4,13 @@ import io
 import json
 import math
 from pathlib import Path
+import tempfile
 import struct
 import wave
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
-ARTIFACTS=ROOT/"tests"/"artifacts"
+ARTIFACTS=Path(tempfile.gettempdir())/"penman-browser-smoke"
 ARTIFACTS.mkdir(exist_ok=True)
 buf=io.BytesIO()
 with wave.open(buf,"wb") as w:
@@ -21,7 +22,9 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={"width":1280,"height":900})
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
-    page.add_init_script("""window.sent=[];
+    page.add_init_script("""window.sent=[];window.mediaCalls=[];
+    const nativeGetUserMedia=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia=(constraints)=>{window.mediaCalls.push(constraints.video?'camera':'microphone');return nativeGetUserMedia(constraints)};
     class FakeSocket {
       static OPEN=1;
       constructor(){this.readyState=0;setTimeout(()=>{this.readyState=1;this.onopen?.()},50)}
@@ -37,13 +40,18 @@ with sync_playwright() as p:
     page.wait_for_selector("#modelStatus.loaded",state="attached",timeout=30000)
     assert page.locator("#microphone").count()==1
     assert page.locator("input,textarea").count()==0
-    assert page.title()=="Dr. David Panman"
+    assert page.title()=="Dr. David Penman"
     page.screenshot(path=str(ARTIFACTS/"desktop.png"))
     page.click("#microphone")
     page.wait_for_function("window.interaction.recording")
+    page.wait_for_function("sent.some(x=>x.type==='camera_start')",timeout=10000)
+    assert page.locator("#cameraStatus").inner_text()=="Waiting for visual analysis..."
+    assert page.evaluate("mediaCalls[0]")=="camera"
+    assert page.evaluate("sent.some(x=>x.type==='autonomy_permission' && x.enabled)")
+    assert page.evaluate("interaction.awarenessEnabled")
     page.evaluate("async()=>{const m=window.interaction;await m.context.suspend();for(let i=0;i<40;i++)m.samples(new Float32Array(1024).fill(.1));m.lastSpeech=performance.now()-2000;m.samples(new Float32Array(1024))}")
     page.wait_for_function("window.interaction.state==='speaking'")
-    assert page.evaluate("sent.filter(x=>x.type==='utterance').length")==1
+    assert page.evaluate("sent.filter(x=>x.type==='utterance').length")==1, page.evaluate("({state:interaction.state,events:sent.map(x=>x.type),mediaCalls})")
     old=page.evaluate("interaction.id")
     # Natural barge-in through the same energy detector, no extra button.
     page.evaluate("()=>{for(let i=0;i<40;i++)interaction.samples(new Float32Array(1024).fill(.1))}")

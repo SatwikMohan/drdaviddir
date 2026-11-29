@@ -8,6 +8,7 @@ __pycache__/
 *.pyc
 *.log
 backend/conversation_memory.sqlite3*
+backend/conversation_log.sqlite3*
 raw_data_files/
 /assets/
 backend/evals/voice_samples/

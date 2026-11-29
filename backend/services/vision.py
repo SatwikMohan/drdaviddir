@@ -49,7 +49,11 @@ def ollama_analyse(frame, detailed=False):
 
 def _ollama_analyse_locked(frame, detailed=False):
     prompt = ("Describe only what is clearly visible. Reply as compact JSON with keys scene_summary (string), "
-              "objects (array of names), visible_text (array of exact readable strings), confidence (number 0 to 1). "
+              "objects (array of names), visible_text (array of exact readable strings), confidence (number 0 to 1), "
+              "social_context (object: environment_type one of PRIVATE_SOLO, PRIVATE_ONE_TO_ONE, GROUP_CONVERSATION, "
+              "AUDIENCE_OR_LECTURE, PRESENTATION, MEETING, PUBLIC_ENVIRONMENT, UNKNOWN; confidence number; "
+              "interruption_risk number). A still image cannot establish whether anyone is speaking, so use UNKNOWN "
+              "when the setting is ambiguous. "
               "Say uncertain when unsure. " + ("Pay special attention to any object being shown and visible writing." if detailed else ""))
     body = json.dumps({"model": config.VISION_MODEL, "stream": False, "keep_alive": config.VISION_KEEP_ALIVE,
                        "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(frame).decode("ascii")]}],
@@ -183,6 +187,15 @@ class VisualPerception:
                         "visible_text": [str(x)[:120] for x in result.get("visible_text", [])[:8]],
                         "confidence": confidence, "timestamp": datetime.now(timezone.utc).isoformat(),
                         "sequence_id": sequence, "status": "available", "received_at": time.monotonic()}
+                social = result.get("social_context") or {}
+                allowed = {"PRIVATE_SOLO", "PRIVATE_ONE_TO_ONE", "GROUP_CONVERSATION", "AUDIENCE_OR_LECTURE",
+                           "PRESENTATION", "MEETING", "PUBLIC_ENVIRONMENT", "UNKNOWN"}
+                environment = social.get("environment_type", "UNKNOWN") if isinstance(social, dict) else "UNKNOWN"
+                if environment not in allowed:
+                    environment = "UNKNOWN"
+                item["social_context"] = {"environment_type": environment,
+                                          "confidence": max(0., min(1., float(social.get("confidence", 0)))) if isinstance(social, dict) else 0.,
+                                          "interruption_risk": max(0., min(1., float(social.get("interruption_risk", 1)))) if isinstance(social, dict) else 1.}
                 self.latest = item
                 self.last_analysed_pixels = pixels
                 self.history.append(item)

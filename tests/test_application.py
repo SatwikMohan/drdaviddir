@@ -9,7 +9,7 @@ def test_page_and_public_configuration():
         response=client.get("/")
         assert response.status_code==200
         html=response.text
-        assert html.count("<button")==2 and 'id="camera"' in html and 'id="chatMessages"' not in html and "<input" not in html and "<textarea" not in html
+        assert html.count("<button")==1 and 'id="microphone"' in html and 'id="cameraStatus"' in html and 'id="camera"' not in html and 'id="chatMessages"' not in html and "<input" not in html and "<textarea" not in html
         assert "Khoj" not in html.split('<script type="importmap">', 1)[0]
         assert "AI-generated voice" in html
         with patch.object(config,"OPENAI_API_KEY","secret-marker"):
