@@ -51,6 +51,7 @@ def test_intent_and_phrase_rotation():
     assert engine.progress("retrieving") is None
 
 
+@patch.object(config, "ACKNOWLEDGEMENT_ENABLED", True)
 def test_fast_answer_cancels_cue_without_tts():
     async def run():
         conversation, socket = session()
@@ -79,6 +80,7 @@ def test_disabled_behaviour_makes_no_tts_request():
     asyncio.run(run())
 
 
+@patch.object(config, "ACKNOWLEDGEMENT_ENABLED", True)
 def test_slow_answer_plays_cue_before_final_with_one_sequence():
     async def run():
         conversation, socket = session()
@@ -102,6 +104,8 @@ def test_slow_answer_plays_cue_before_final_with_one_sequence():
     asyncio.run(run())
 
 
+@patch.object(config, "ACKNOWLEDGEMENT_ENABLED", True)
+@patch.object(config, "PROGRESS_UPDATES_ENABLED", True)
 def test_long_wait_gets_one_progress_update():
     async def run():
         conversation, socket = session()
@@ -119,6 +123,7 @@ def test_long_wait_gets_one_progress_update():
     asyncio.run(run())
 
 
+@patch.object(config, "ACKNOWLEDGEMENT_ENABLED", True)
 def test_interruption_during_cue_tts_sends_no_stale_audio():
     async def run():
         conversation, socket = session()
@@ -139,6 +144,7 @@ def test_interruption_during_cue_tts_sends_no_stale_audio():
     asyncio.run(run())
 
 
+@patch.object(config, "ACKNOWLEDGEMENT_ENABLED", True)
 def test_full_turn_cue_then_answer_stays_ordered():
     async def slow_answer(*args):
         await asyncio.sleep(.08)
@@ -162,6 +168,7 @@ def test_full_turn_cue_then_answer_stays_ordered():
     asyncio.run(run())
 
 
+@patch.object(config, "ACKNOWLEDGEMENT_ENABLED", True)
 def test_full_turn_fast_answer_skips_cue():
     async def quick_answer(*args):
         yield "The answer is straightforward."

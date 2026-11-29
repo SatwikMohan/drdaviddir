@@ -233,6 +233,10 @@ try {
  }
  const speechNames=["aa","jawOpen","mouthFunnel","mouthPucker","mouthStretchLeft","mouthStretchRight","mouthClose","mouthLowerDownLeft","mouthLowerDownRight","mouthUpperUpLeft","mouthUpperUpRight"];
  function setFace(name,value){for(const {node,dictionary} of facialTargets){const index=dictionary[name];if(index!==undefined)node.morphTargetInfluences[index]=Math.max(0,Math.min(1,value))}}
+ const expressionValues=new Map();
+ function easeFace(name,target,delta,speed=7){const current=expressionValues.get(name)||0;
+  const value=current+(target-current)*(1-Math.exp(-Math.min(delta,.1)*speed));
+  expressionValues.set(name,value);setFace(name,value)}
  function resetMouth(){mouth=0;articulation=0;roundness=0;width=0;closure=0;
   previousSpectrum?.fill(0);for(const name of speechNames)setFace(name,0)}
  function stopMouth(){playbackActive=false;speechPeak=.025;resetMouth()}
@@ -243,21 +247,37 @@ try {
  window.prepareAvatarAudio=prepareAudioGraph;
  audio.addEventListener("play",prepareAudioGraph);
  if(!audio.paused)prepareAudioGraph();
- const clock=new THREE.Clock();
+ const clock=new THREE.Clock();let lastState="",stateChangedAt=0;
  function frame(now){
   requestAnimationFrame(frame);const delta=clock.getDelta(),time=now/1000,state=stage.dataset.state;
+  if(state!==lastState){lastState=state;stateChangedAt=time}
+  const stateAge=time-stateChangedAt;
   if(root){
-   root.rotation.y=state==="processing"?Math.sin(time*.8)*.012:0;
-   root.rotation.x=state==="processing"?.012:0;
-   root.rotation.z=state==="speaking"&&stage.dataset.delivery==="warm"?-.006:0;
+   const thought=state==="processing"?Math.sin(Math.min(stateAge/1.2,1)*Math.PI/2):0;
+   const nod=state==="listening"&&stateAge<.7?Math.sin(Math.PI*stateAge/.7)*.028:0;
+   const turn=thought*.018*Math.sin(time*.43);
+   const targetX=nod+thought*.014+(state==="speaking"?.006*Math.sin(time*1.7):0);
+   const settle=1-Math.exp(-Math.min(delta,.1)*5);
+   root.rotation.y+=(turn-root.rotation.y)*settle;
+   root.rotation.x+=(targetX-root.rotation.x)*settle;
+   root.rotation.z+=((state==="speaking"&&stage.dataset.delivery==="warm"?-.009:0)-root.rotation.z)*settle;
    root.position.y=baseY+Math.sin(time*(state==="listening"?1.8:1.1))*.013;
   }
-  // Subtle independent facial motion; blinking and expressions continue between speech segments.
-  const blinkPhase=time%4.7,blink=blinkPhase<.13?Math.sin(Math.PI*blinkPhase/.13):0;
-  setFace("eyeBlinkLeft",blink);setFace("eyeBlinkRight",blink);
-  const smile=state==="speaking"?0:state==="listening"?.08:.035;
-  setFace("mouthSmileLeft",smile);setFace("mouthSmileRight",smile);
-  setFace("browInnerUp",state==="listening"?.13:state==="processing"?.08:.025);
+  // Eye contact, slight thought glances and nonuniform blinks track the turn state.
+  const blinkPhase=(time+.28*Math.sin(time*.61))%4.3;
+  const blink=blinkPhase<.16?Math.sin(Math.PI*blinkPhase/.16):0;
+  setFace("eyeBlinkLeft",blink);setFace("eyeBlinkRight",blink*.97);
+  const glance=state==="processing"&&stateAge>.6?Math.max(0,Math.sin(time*1.2))*.11:0;
+  easeFace("eyeLookInLeft",glance,delta);easeFace("eyeLookOutRight",glance,delta);
+  easeFace("eyeLookDownLeft",state==="processing"?glance*.35:0,delta);
+  easeFace("eyeLookDownRight",state==="processing"?glance*.35:0,delta);
+  const smile=state==="speaking"?0:state==="listening"?.075:state==="idle"?.04:.025;
+  easeFace("mouthSmileLeft",smile,delta);easeFace("mouthSmileRight",smile*.95,delta);
+  easeFace("browInnerUp",state==="listening"?.16:state==="processing"?.075:.025,delta);
+  easeFace("browOuterUpLeft",state==="listening"?.06:0,delta);
+  easeFace("browOuterUpRight",state==="listening"?.055:0,delta);
+  easeFace("eyeSquintLeft",state==="speaking"?.045:0,delta);
+  easeFace("eyeSquintRight",state==="speaking"?.04:0,delta);
   let energy=0,rounded=0,wide=0,consonant=0;
   const speaking=playbackActive&&!audio.paused&&!audio.ended&&!audio.seeking&&
    audio.readyState>=3&&!document.hidden&&analyser&&context?.state==="running";

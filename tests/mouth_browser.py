@@ -40,6 +40,11 @@ with sync_playwright() as p:
       window.player=document.getElementById('audio');
     }''')
     assert page.evaluate('mesh.morphTargetInfluences[aa]===0')
+    page.evaluate("document.getElementById('visual').dataset.state='listening'")
+    page.wait_for_function('mesh.morphTargetInfluences[mesh.morphTargetDictionary.browInnerUp]>.1')
+    page.evaluate("document.getElementById('visual').dataset.state='idle'")
+    page.wait_for_function('mesh.morphTargetInfluences[mesh.morphTargetDictionary.browInnerUp]<.04')
+    page.evaluate("document.getElementById('visual').dataset.state='speaking'")
     evidence=ROOT/'docs'/'mouth-visibility';evidence.mkdir(exist_ok=True)
     page.locator('#avatarScene').screenshot(path=str(evidence/'closed.png'))
     page.evaluate('async uri=>{await prepareAvatarAudio();player.src=uri;await player.play()}',uri)

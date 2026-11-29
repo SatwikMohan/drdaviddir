@@ -23,6 +23,14 @@ def split_speakable_prefix(buffer: str) -> tuple[list[str], str]:
             segments.append(candidate)
             cursor = match.end()
     remainder = buffer[cursor:]
+    # Start speech at a natural clause break when the first sentence is long.
+    # Keep later clauses together to avoid a stream of tiny TTS requests.
+    if not segments:
+        first_clause = next((match for match in CLAUSE_END.finditer(remainder)
+                             if minimum <= match.end() <= maximum), None)
+        if first_clause:
+            segments.append(remainder[:first_clause.end()].strip())
+            remainder = remainder[first_clause.end():]
     while len(remainder) >= maximum:
         cut = max(remainder.rfind(mark, minimum, maximum) for mark in (" ", ",", ";", ":", "\n"))
         if cut < minimum:
