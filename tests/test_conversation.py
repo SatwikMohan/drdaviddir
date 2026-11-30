@@ -46,20 +46,19 @@ def test_missing_index_evidence_still_uses_model():
     asyncio.run(run())
 
 
-def test_noisy_question_gets_spoken_repeat_request_without_answer():
+def test_low_energy_flag_does_not_discard_valid_transcription():
     async def run():
         socket=Socket();session=Conversation(socket,asyncio.Semaphore(1));socket.session=session
         noisy=dict(message(),audio_quality="uncertain")
-        with patch("services.conversation.api.transcribe",AsyncMock(return_value="Wrong topic")), \
+        with patch("services.conversation.api.transcribe",AsyncMock(return_value="What is coal?")), \
              patch("services.conversation.api.generate",side_effect=generated) as generation, \
              patch("services.conversation.api.synthesize",AsyncMock(return_value=b"RIFF")) as synthesize:
             await session.start(noisy)
             await session.task
-            generation.assert_not_called()
-            synthesize.assert_awaited_once()
-            assert "ask it again" in synthesize.await_args.args[0]
+            generation.assert_called_once()
+            assert synthesize.await_count == 2
             assert not any(e["type"] in {"transcript", "assistant_text"} for e in socket.events)
-            assert session.history==[]
+            assert session.history[0]["content"]=="What is coal?"
             assert socket.events[-1]["type"]=="done"
     asyncio.run(run())
 

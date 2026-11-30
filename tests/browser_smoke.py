@@ -24,7 +24,7 @@ with sync_playwright() as p:
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.add_init_script("""window.sent=[];window.mediaCalls=[];
     const nativeGetUserMedia=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia=(constraints)=>{window.mediaCalls.push(constraints.video?'camera':'microphone');return nativeGetUserMedia(constraints)};
+    navigator.mediaDevices.getUserMedia=(constraints)=>{window.mediaCalls.push(constraints.video?'camera':'microphone');if(constraints.audio)window.audioConstraints=constraints.audio;return nativeGetUserMedia(constraints)};
     class FakeSocket {
       static OPEN=1;
       constructor(){this.readyState=0;setTimeout(()=>{this.readyState=1;this.onopen?.()},50)}
@@ -47,6 +47,7 @@ with sync_playwright() as p:
     page.wait_for_function("sent.some(x=>x.type==='camera_start')",timeout=10000)
     assert page.locator("#cameraStatus").inner_text()=="Waiting for visual analysis..."
     assert page.evaluate("mediaCalls[0]")=="camera"
+    assert page.evaluate("audioConstraints.noiseSuppression===false && audioConstraints.autoGainControl===false && audioConstraints.echoCancellation===true")
     assert page.evaluate("sent.some(x=>x.type==='autonomy_permission' && x.enabled)")
     assert page.evaluate("interaction.awarenessEnabled")
     page.evaluate("async()=>{const m=window.interaction;await m.context.suspend();for(let i=0;i<40;i++)m.samples(new Float32Array(1024).fill(.1));m.lastSpeech=performance.now()-2000;m.samples(new Float32Array(1024))}")
@@ -63,6 +64,21 @@ with sync_playwright() as p:
     page.evaluate("()=>{interaction.lastSpeech=performance.now()-2000;interaction.samples(new Float32Array(1024))}")
     page.wait_for_function("interaction.state==='idle'",timeout=10000)
     assert page.evaluate("sent.filter(x=>x.type==='utterance').length")==2
+    page.click("#microphone")
+    page.wait_for_function("interaction.recording")
+    page.evaluate("async()=>{const m=interaction;await m.context.suspend();for(let i=0;i<12;i++)m.samples(new Float32Array(1024).fill(.012));m.lastSpeech=performance.now()-2000;m.samples(new Float32Array(1024))}")
+    page.wait_for_function("sent.filter(x=>x.type==='utterance').length===3",timeout=10000)
+    page.wait_for_function("interaction.state==='idle'",timeout=10000)
+    page.click("#microphone")
+    page.wait_for_function("interaction.recording")
+    page.evaluate("()=>{for(let i=0;i<12;i++)interaction.samples(new Float32Array(1024).fill(.02))}")
+    page.click("#microphone")
+    page.wait_for_function("sent.filter(x=>x.type==='utterance').length===4",timeout=10000)
+    page.wait_for_function("interaction.state==='idle'",timeout=10000)
+    page.click("#microphone")
+    page.wait_for_function("interaction.recording")
+    page.evaluate("()=>{const m=interaction;for(let i=0;i<12;i++)m.samples(new Float32Array(1024).fill(.008));m.started=performance.now()-1000;m.lastSoftSpeech=performance.now()-2000;m.samples(new Float32Array(1024))}")
+    page.wait_for_function("sent.filter(x=>x.type==='utterance').length===5",timeout=10000)
     page.set_viewport_size({"width":390,"height":844})
     page.wait_for_timeout(700)
     page.screenshot(path=str(ARTIFACTS/"mobile.png"))

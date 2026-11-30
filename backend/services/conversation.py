@@ -136,6 +136,7 @@ class Conversation:
         self.audio_context = None
         self.ambient_queue = asyncio.Queue(maxsize=8)
         self.ambient_worker = None
+        self.explicit_pending = False
         self.log_queue = asyncio.Queue(maxsize=64)
         self.log_worker = None
         self.recent_ambient = deque(maxlen=6)
@@ -188,8 +189,20 @@ class Conversation:
             log.warning("ambient queue_full; observation omitted")
             return
         self.ambient_queue.put_nowait(data)
-        if not self.ambient_worker or self.ambient_worker.done():
+        self._resume_ambient()
+
+    def _resume_ambient(self):
+        if (not self.closed and not self.explicit_pending and
+                (not self.task or self.task.done()) and not self.ambient_queue.empty() and
+                (not self.ambient_worker or self.ambient_worker.done())):
             self.ambient_worker = asyncio.create_task(self._ambient_worker())
+
+    async def _pause_ambient(self):
+        if self.ambient_worker and not self.ambient_worker.done():
+            self.ambient_worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.ambient_worker
+        self.ambient_worker = None
 
     async def _ambient_worker(self):
         while True:
@@ -202,6 +215,8 @@ class Conversation:
                     self.recent_ambient.append(transcript[:400])
                     self.log_event("ambient", transcript)
             except asyncio.CancelledError:
+                if not self.closed and not self.ambient_queue.full():
+                    self.ambient_queue.put_nowait(data)
                 raise
             except Exception as exc:
                 log.warning("ambient transcription failed category=%s", type(exc).__name__)
@@ -209,6 +224,7 @@ class Conversation:
                 self.ambient_queue.task_done()
 
     async def close(self):
+        self.closed = True
         if self.ambient_worker:
             self.ambient_worker.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -430,6 +446,8 @@ class Conversation:
             if isinstance(elapsed, (int, float)) and 0 <= elapsed <= config.RECORDING_MAX_MS:
                 log.info("stage request_id=%s name=%s latency_ms=%.1f", rid, field, elapsed)
         log.info("stage request_id=%s name=backend_audio_received bytes=%s", rid, len(data))
+        self.explicit_pending = True
+        await self._pause_ambient()
         await self.cancel()
         capture_ms = message.get("capture_ms")
         if isinstance(capture_ms, (int, float)) and 0 <= capture_ms <= config.RECORDING_MAX_MS + 1000:
@@ -440,6 +458,8 @@ class Conversation:
         visual_sequence = self.vision.sequence + 1 if message.get("visual_frame_sent") else None
         uncertain = message.get("audio_quality") == "uncertain"
         self.task = asyncio.create_task(self.turn(data, message.get("mime", ""), visual_sequence, uncertain))
+        self.explicit_pending = False
+        self.task.add_done_callback(lambda _: self._resume_ambient())
 
     def acknowledge(self, message):
         if message.get("request_id") == self.current:
@@ -562,8 +582,7 @@ class Conversation:
                         return
                     self.log_event("user", question, self.current)
                     if uncertain:
-                        await self.speak_notice("I'm sorry, I didn't catch the question clearly. Could someone ask it again, a little closer to the microphone?")
-                        return
+                        log.info("stage request_id=%s name=low_energy_transcript accepted=true", self.current)
                     self.agent_state.topic = question[:160]
                     self.agent_state.last_meaningful_interaction = time.monotonic()
                     follow_up = re.search(r"\b(?:remind me|follow up with me|ask me later)\s+(?:about|to)?\s*(.{3,120})", question, re.I)

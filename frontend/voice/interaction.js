@@ -7,13 +7,13 @@ export function wavBuffer(chunks,rate){
 }
 export class InteractionManager{
  constructor(cfg){this.cfg=cfg;this.id=null;this.userId=localStorage.getItem("penmanUserId")||crypto.randomUUID();localStorage.setItem("penmanUserId",this.userId);this.queue=[];this.state="idle";this.epoch=0;this.recording=false;this.playing=false;this.recoverable=false;this.preRoll=[];this.barge=0;this.frames=[];this.ambientFrames=[];this.ambientSpeechMs=0;this.noiseFloor=.006;this.autonomyEnabled=false;this.awarenessEnabled=false;this.lastAwarenessAt=0;this.connect()}
- setState(state,message){this.state=state;stage.dataset.state=state;const label=message||({idle:"Tap the microphone to begin",listening:"I'm listening... Pause when you have finished.",processing:"Listening back to your question...",transcribing:"Listening back to your question...",retrieving:"Checking the relevant details...",generating:"Putting an answer together...",speaking:"You may speak to interrupt",interrupted:"I'm listening...",error:"Please try again"}[state]||"");const camera=this.cameraError||((this.cameraStream?.getVideoTracks()[0]?.readyState==="live")?"Camera on.":"");status.textContent=camera?`${label} ${camera}`:label;button.setAttribute("aria-label",this.recoverable?"Retry remaining speech":state==="speaking"?"Interrupt and speak":"Start speaking");button.disabled=state==="listening";const reported=state==="speaking"&&this.proactivePlaying?"proactive_speaking":state;if(this.socket?.readyState===WebSocket.OPEN&&this.lastReportedState!==reported){this.lastReportedState=reported;this.send({type:"client_state",state:reported})}}
+ setState(state,message){this.state=state;stage.dataset.state=state;const label=message||({idle:"Tap the microphone to begin",listening:"I'm listening... Pause or tap the microphone when finished.",processing:"Listening back to your question...",transcribing:"Listening back to your question...",retrieving:"Checking the relevant details...",generating:"Putting an answer together...",speaking:"You may speak to interrupt",interrupted:"I'm listening...",error:"Please try again"}[state]||"");const camera=this.cameraError||((this.cameraStream?.getVideoTracks()[0]?.readyState==="live")?"Camera on.":"");status.textContent=camera?`${label} ${camera}`:label;button.setAttribute("aria-label",this.recoverable?"Retry remaining speech":state==="listening"?"Finish speaking":state==="speaking"?"Interrupt and speak":"Start speaking");button.disabled=false;const reported=state==="speaking"&&this.proactivePlaying?"proactive_speaking":state;if(this.socket?.readyState===WebSocket.OPEN&&this.lastReportedState!==reported){this.lastReportedState=reported;this.send({type:"client_state",state:reported})}}
  connect(){this.socket=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/voice`);this.socket.onopen=()=>{this.lastReportedState=null;button.disabled=false;this.setState("idle");if(this.cameraStream)this.send({type:"camera_start"});if(this.autonomyEnabled)this.send({type:"autonomy_permission",enabled:true})};this.socket.onmessage=e=>this.event(JSON.parse(e.data));this.socket.onclose=()=>this.fail("The connection closed. Tap the microphone to reconnect.");this.socket.onerror=()=>this.fail("Cannot connect to the conversation service.")}
  send(message){if(this.socket.readyState!==WebSocket.OPEN)throw Error("Connection unavailable");this.socket.send(JSON.stringify(message))}
  async prepare(){
   if(this.context)return;
   if(!navigator.mediaDevices?.getUserMedia)throw Error("Microphone access needs HTTPS or localhost.");
-  this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false},video:false});
   this.context=new AudioContext();await this.context.resume();
   this.source=this.context.createMediaStreamSource(this.stream);this.processor=this.context.createScriptProcessor(this.cfg.bufferFrames,1,1);
   this.processor.onaudioprocess=e=>this.samples(new Float32Array(e.inputBuffer.getChannelData(0)));
@@ -21,14 +21,16 @@ export class InteractionManager{
   this.stream.getAudioTracks()[0].onended=()=>this.fail("Microphone access ended. Reload to reconnect your microphone.");
  }
  async click(){
-  if(this.starting||this.recording)return;
+  if(this.starting)return;
+  if(this.recording){this.submit(true);return}
   this.starting=true;
   try{
    if(this.socket.readyState!==WebSocket.OPEN){this.connect();return}
    if(this.recoverable){this.nextSequence=0;this.recoverable=false;this.setState("generating");this.send({type:"recover",request_id:this.id});this.watchdog();return}
    // Request camera permission inside the click gesture, before any awaited audio setup.
    if(!this.cameraStream&&!this.cameraStarting)this.startCamera();
-   await window.prepareAvatarAudio?.();await this.prepare();await this.context.resume();
+   Promise.resolve(window.prepareAvatarAudio?.()).catch(error=>console.warn("Avatar audio preparation",error));
+   await this.prepare();await this.context.resume();
    this.awarenessEnabled=true;this.autonomyEnabled=true;
    this.send({type:"autonomy_permission",enabled:true});
    this.begin();
@@ -37,18 +39,19 @@ export class InteractionManager{
  stopAudio(){audio.pause();audio.removeAttribute("src");audio.load();if(this.url)URL.revokeObjectURL(this.url);this.url=null;this.queue=[];this.playing=false;this.proactivePlaying=false;this.currentAudio=null;stage.dataset.delivery="neutral"}
  begin(){
   const interrupted=this.state==="speaking";this.epoch++;this.send({type:"cancel",request_id:this.id});this.stopAudio();clearTimeout(this.timer);
-  this.id=crypto.randomUUID();this.nextSequence=0;this.recoverable=false;this.done=false;this.recording=true;this.workMessage="Listening back to your question...";this.frames=[...this.preRoll];this.preRoll=[];this.ambientFrames=[];this.ambientSpeechMs=0;this.started=performance.now();this.speechMs=0;this.lastSpeech=this.started;this.barge=0;this.noiseAtStart=this.noiseFloor;this.peakRms=0;this.frameLevels=[];
+  this.id=crypto.randomUUID();this.nextSequence=0;this.recoverable=false;this.done=false;this.recording=true;this.workMessage="Listening back to your question...";this.frames=[...this.preRoll];this.preRoll=[];this.ambientFrames=[];this.ambientSpeechMs=0;this.started=performance.now();this.speechMs=0;this.softSpeechMs=0;this.lastSpeech=this.started;this.lastSoftSpeech=this.started;this.barge=0;this.noiseAtStart=this.noiseFloor;this.peakRms=0;this.frameLevels=[];
   if(interrupted)this.setState("interrupted");this.setState("listening");
   this.recordTimer=setTimeout(()=>this.submit(),this.cfg.maxRecordingMs);
  }
  samples(frame){
   const ms=frame.length/this.context.sampleRate*1000, rms=Math.sqrt(frame.reduce((n,v)=>n+v*v,0)/frame.length), now=performance.now();
-  if(this.awarenessEnabled&&now-this.lastAwarenessAt>500&&this.socket.readyState===WebSocket.OPEN){this.lastAwarenessAt=now;this.send({type:"audio_awareness",enabled:true,speech_activity:!this.playing&&rms>Math.max(this.cfg.rmsThreshold,this.noiseFloor*2.4)})}
-  if(this.recording){this.frames.push(frame);if(this.frameLevels.length<2000)this.frameLevels.push(rms);const threshold=Math.max(this.cfg.rmsThreshold,this.noiseAtStart*2.4);if(rms>threshold){this.speechMs+=ms;this.lastSpeech=now;this.peakRms=Math.max(this.peakRms,rms)}
+  if(this.awarenessEnabled&&now-this.lastAwarenessAt>500&&this.socket.readyState===WebSocket.OPEN){this.lastAwarenessAt=now;this.send({type:"audio_awareness",enabled:true,speech_activity:!this.playing&&rms>Math.max(this.cfg.rmsThreshold,this.noiseFloor*1.6)})}
+  if(this.recording){this.frames.push(frame);if(this.frameLevels.length<2000)this.frameLevels.push(rms);const threshold=Math.max(this.cfg.rmsThreshold,this.noiseAtStart*1.6);if(rms>threshold){this.speechMs+=ms;this.lastSpeech=now;this.peakRms=Math.max(this.peakRms,rms)}else if(rms>Math.max(.004,this.noiseAtStart*1.15)){this.softSpeechMs+=ms;this.lastSoftSpeech=now}
    if(this.speechMs>=this.cfg.minSpeechMs&&now-this.lastSpeech>=this.cfg.silenceMs)this.submit();
+   else if(this.speechMs<this.cfg.minSpeechMs&&this.softSpeechMs>=this.cfg.minSpeechMs&&now-this.lastSoftSpeech>=this.cfg.silenceMs+150)this.submit(true);
   }else{
    if(this.state==="idle")this.noiseFloor+=Math.max(-.01,Math.min(.01,rms-this.noiseFloor))*(rms>this.noiseFloor ? .006 : .08);
-   if(this.awarenessEnabled&&this.state==="idle"&&!this.playing){const speaking=rms>Math.max(this.cfg.rmsThreshold,this.noiseFloor*2.4);if(speaking&&!this.ambientFrames.length){this.ambientFrames=[...this.preRoll];this.ambientSpeechMs=0;this.ambientStartedAt=now}if(this.ambientFrames.length){this.ambientFrames.push(frame);if(speaking){this.ambientSpeechMs+=ms;this.ambientLastSpeech=now}if(now-this.ambientLastSpeech>650||now-this.ambientStartedAt>7000){const captured=this.ambientFrames;const enough=this.ambientSpeechMs>=this.cfg.minSpeechMs;this.ambientFrames=[];this.ambientSpeechMs=0;if(enough)this.submitAmbient(captured)}}}
+   if(this.awarenessEnabled&&this.state==="idle"&&!this.playing){const speaking=rms>Math.max(this.cfg.rmsThreshold,this.noiseFloor*1.6);if(speaking&&!this.ambientFrames.length){this.ambientFrames=[...this.preRoll];this.ambientSpeechMs=0;this.ambientStartedAt=now}if(this.ambientFrames.length){this.ambientFrames.push(frame);if(speaking){this.ambientSpeechMs+=ms;this.ambientLastSpeech=now}if(now-this.ambientLastSpeech>650||now-this.ambientStartedAt>7000){const captured=this.ambientFrames;const enough=this.ambientSpeechMs>=this.cfg.minSpeechMs;this.ambientFrames=[];this.ambientSpeechMs=0;if(enough)this.submitAmbient(captured)}}}
    this.preRoll.push(frame);while(this.preRoll.length>Math.ceil(this.context.sampleRate*this.cfg.preRollMs/1000/frame.length))this.preRoll.shift();
    if(["speaking","processing"].includes(this.state)){this.barge=rms>this.cfg.bargeThreshold?this.barge+ms:0;if(this.barge>=this.cfg.bargeMs){this.begin();this.speechMs=this.cfg.bargeMs}}
    else this.barge=0;
@@ -59,11 +62,11 @@ export class InteractionManager{
   const blob=new Blob([wavBuffer(frames,this.context.sampleRate)],{type:"audio/wav"});
   try{const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(blob)});if(this.awarenessEnabled&&this.socket.readyState===WebSocket.OPEN)this.send({type:"ambient_utterance",user_id:this.userId,audio:encoded})}catch{}
  }
- async submit(){
+ async submit(force=false){
   if(!this.recording)return;this.recording=false;clearTimeout(this.recordTimer);
-  if(this.speechMs<this.cfg.minSpeechMs){this.frames=[];this.setState("idle","I didn't catch any speech. Tap to try again.");return}
+  if(this.speechMs<this.cfg.minSpeechMs&&(!force||performance.now()-this.started<300)){this.frames=[];this.setState("idle","I didn't catch any speech. Tap to try again.");return}
   const epoch=this.epoch, captureMs=Math.round(performance.now()-this.started), blob=new Blob([wavBuffer(this.frames,this.context.sampleRate)],{type:"audio/wav"});this.speechEndedAt=this.lastSpeech;this.endpointAt=performance.now();this.frames=[];this.setState("processing");this.watchdog();
-  try{const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(blob)});if(epoch!==this.epoch)return;this.sentAt=performance.now();const levels=this.frameLevels.sort((a,b)=>a-b),low=levels[Math.floor(levels.length*.2)]||0,high=levels[Math.floor(levels.length*.9)]||0;const uncertain=this.speechMs<500||(this.noiseAtStart>.009&&this.peakRms<this.noiseAtStart*3.2)||(low>.009&&high<low*2.4);const visualFramePending=!!(this.cameraStream&&this.cameraVideo?.videoWidth&&this.socket.bufferedAmount<250000);this.send({type:"utterance",request_id:this.id,user_id:this.userId,capture_ms:captureMs,audio:encoded,mime:"audio/wav",audio_quality:uncertain?"uncertain":"clear",visual_frame_sent:visualFramePending,endpoint_ms:Math.round(this.endpointAt-this.speechEndedAt),encode_ms:Math.round(this.sentAt-this.endpointAt)});if(visualFramePending)setTimeout(()=>{if(epoch===this.epoch)this.captureFrame()},0)}catch{this.fail("Your recording could not be sent. Please try again.")}
+  try{const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(blob)});if(epoch!==this.epoch)return;this.sentAt=performance.now();const visualFramePending=!!(this.cameraStream&&this.cameraVideo?.videoWidth&&this.socket.bufferedAmount<250000);this.send({type:"utterance",request_id:this.id,user_id:this.userId,capture_ms:captureMs,audio:encoded,mime:"audio/wav",audio_quality:this.speechMs<500?"uncertain":"clear",visual_frame_sent:visualFramePending,endpoint_ms:Math.round(this.endpointAt-this.speechEndedAt),encode_ms:Math.round(this.sentAt-this.endpointAt)});if(visualFramePending)setTimeout(()=>{if(epoch===this.epoch)this.captureFrame()},0)}catch{this.fail("Your recording could not be sent. Please try again.")}
  }
  watchdog(){clearTimeout(this.timer);this.timer=setTimeout(()=>{try{this.send({type:"cancel",request_id:this.id})}catch{}this.fail("The conversation timed out. Please try again.")},this.cfg.turnTimeoutMs+5000)}
  event(message){
