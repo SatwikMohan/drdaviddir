@@ -102,6 +102,8 @@ ACKNOWLEDGEMENT_DELAY_MS = int(os.environ.get("ACKNOWLEDGEMENT_DELAY_MS", "900")
 PROGRESS_UPDATE_DELAY_MS = int(os.environ.get("PROGRESS_UPDATE_DELAY_MS", "8000"))
 PHRASE_REPETITION_WINDOW = int(os.environ.get("PHRASE_REPETITION_WINDOW", "5"))
 AVATAR_MODEL_PATH = os.environ.get("AVATAR_MODEL_PATH", "assets/David_Penman_Web.glb")
+USE_3_JS = True
+UNREAL_PIXEL_STREAMING_URL = os.environ.get("UNREAL_PIXEL_STREAMING_URL", "http://127.0.0.1:80/")
 # Legacy alias for scripts that import the former setting.
 AVATAR_MODEL_FILE = AVATAR_MODEL_PATH
 AVATAR_A_POSE = True

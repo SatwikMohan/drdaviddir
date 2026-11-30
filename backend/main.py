@@ -34,10 +34,15 @@ async def lifespan(app):
 
 app = FastAPI(title=config.ASSISTANT_NAME, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=FRONTEND / "voice"), name="static")
+avatar_peers = set()
 
 @lru_cache(maxsize=1)
 def page():
-    modules, renderer = render_script()
+    if config.USE_3_JS:
+        modules, renderer = render_script()
+    else:
+        from unreal_renderer import render_script as render_unreal
+        modules, renderer = render_unreal(config.UNREAL_PIXEL_STREAMING_URL)
     html = (FRONTEND / "voice" / "index.html").read_text(encoding="utf-8")
     # A restarted server serves the matching browser controller even with a cached older script.
     interaction_version = (FRONTEND / "voice" / "interaction.js").stat().st_mtime_ns
@@ -70,10 +75,53 @@ def ready():
         if not config.OPENAI_API_KEY:
             raise RuntimeError("Missing credentials")
         active_store()
-        avatar_asset_manifest(config.AVATAR_MODEL_PATH)
+        if config.USE_3_JS:
+            avatar_asset_manifest(config.AVATAR_MODEL_PATH)
         return {"status":"ready", "provider_check":"not performed"}
     except Exception:
         return JSONResponse({"status":"not_ready", "message":"Configure credentials, assets and a compatible index."}, status_code=503)
+
+@app.websocket("/avatar-control")
+async def avatar_control(socket: WebSocket):
+    """Relay browser animation frames to a locally connected Unreal receiver."""
+    if config.USE_3_JS:
+        await socket.close(code=1008)
+        return
+    origin = socket.headers.get("origin", "")
+    host = socket.headers.get("host", "")
+    if origin and origin not in config.BROWSER_ALLOWED_ORIGINS and origin not in {"http://"+host, "https://"+host}:
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    role = socket.query_params.get("role")
+    if role == "unreal" and not origin:
+        avatar_peers.add(socket)
+        try:
+            while True:
+                await socket.receive_text()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            avatar_peers.discard(socket)
+    elif role == "browser" and origin:
+        try:
+            while True:
+                payload = await socket.receive_text()
+                if len(payload) > 4096:
+                    await socket.close(code=1009)
+                    return
+                event = json.loads(payload)
+                if event.get("type") != "face" or not isinstance(event.get("morphs"), dict):
+                    continue
+                for peer in tuple(avatar_peers):
+                    try:
+                        await peer.send_text(payload)
+                    except Exception:
+                        avatar_peers.discard(peer)
+        except (WebSocketDisconnect, ValueError, TypeError):
+            pass
+    else:
+        await socket.close(code=1008)
 
 @app.websocket("/voice")
 async def voice(socket: WebSocket):
